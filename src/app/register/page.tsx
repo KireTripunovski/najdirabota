@@ -10,7 +10,7 @@ export default async function RegisterPage() {
 
   const supabase = await createClient();
   const { data } = await supabase.auth.getUser();
-  if (data.user) redirect("/account");
+  if (data.user) redirect("/");
 
   return (
     <main className="flex min-h-dvh items-center justify-center bg-gray-50 px-4 py-8">

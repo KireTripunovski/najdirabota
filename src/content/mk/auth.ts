@@ -16,4 +16,12 @@ export const AUTH_TEXT = {
   loginLink: "Најавете се",
   noAccount: "Немате профил?",
   registerLink: "Регистрирајте се",
+  onboardingTitle: "Кој сте вие?",
+  onboardingSubtitle: "Изберете како ќе ја користите апликацијата.",
+  chooseCustomer: "Барам мајстор",
+  chooseHandyman: "Јас сум мајстор",
+  roleLabel: "Улога",
+  roleCustomer: "Клиент",
+  roleHandyman: "Мајстор",
+  roleAdmin: "Администратор",
 } as const;

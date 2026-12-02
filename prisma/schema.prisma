@@ -6,3 +6,270 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum Role {
+  customer
+  handyman
+  admin
+}
+
+enum ContactMethod {
+  call
+  viber
+  whatsapp
+}
+
+enum PriceUnit {
+  per_hour
+  per_job
+  per_sqm
+  by_agreement
+}
+
+enum BookingStatus {
+  pending
+  accepted
+  rejected
+  completed
+  cancelled
+}
+
+enum JobPostStatus {
+  open
+  taken
+  closed
+  expired
+}
+
+enum ReportStatus {
+  open
+  reviewed
+  dismissed
+}
+
+// One row per signed-in person. The id is the same as the Supabase auth user id.
+model Profile {
+  id        String   @id @db.Uuid
+  email     String   @unique
+  fullName  String
+  avatarUrl String?
+  phone     String?
+  role      Role     @default(customer)
+  cityId    String?
+  showPhone Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  handymanProfile    HandymanProfile?
+  jobPosts           JobPost[]
+  bookingsAsCustomer Booking[]        @relation("BookingCustomer")
+  conversationsAsA   Conversation[]   @relation("ConversationUserA")
+  conversationsAsB   Conversation[]   @relation("ConversationUserB")
+  messages           Message[]
+  reviewsWritten     Review[]
+  blocksMade         Block[]          @relation("Blocker")
+  blocksReceived     Block[]          @relation("Blocked")
+  reportsMade        Report[]         @relation("Reporter")
+  reportsAgainst     Report[]         @relation("Reported")
+}
+
+// Extra data for handymen only.
+model HandymanProfile {
+  profileId        String        @id @db.Uuid
+  profile          Profile       @relation(fields: [profileId], references: [id], onDelete: Cascade)
+  bio              String?
+  yearsExperience  Int?
+  preferredContact ContactMethod @default(call)
+  isVerified       Boolean       @default(false)
+  isAvailable      Boolean       @default(true)
+  ratingAverage    Float         @default(0)
+  reviewCount      Int           @default(0)
+  baseCityId       String?
+  baseLat          Float?
+  baseLng          Float?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  services  HandymanService[]
+  areas     HandymanArea[]
+  portfolio PortfolioPhoto[]
+  bookings  Booking[]
+  reviews   Review[]
+
+  @@index([isAvailable, isVerified])
+}
+
+// One row per trade. This is also the handyman's service ad with its price.
+model HandymanService {
+  id            String          @id @default(uuid()) @db.Uuid
+  handymanId    String          @db.Uuid
+  handyman      HandymanProfile @relation(fields: [handymanId], references: [profileId], onDelete: Cascade)
+  categoryId    String
+  description   String?
+  startingPrice Int?
+  priceUnit     PriceUnit       @default(by_agreement)
+  isActive      Boolean         @default(true)
+  createdAt     DateTime        @default(now())
+
+  @@unique([handymanId, categoryId])
+  @@index([categoryId])
+}
+
+// Cities (and Skopje municipalities) a handyman works in.
+model HandymanArea {
+  id             String          @id @default(uuid()) @db.Uuid
+  handymanId     String          @db.Uuid
+  handyman       HandymanProfile @relation(fields: [handymanId], references: [profileId], onDelete: Cascade)
+  cityId         String
+  municipalityId String?
+
+  @@unique([handymanId, cityId, municipalityId])
+  @@index([cityId])
+}
+
+model PortfolioPhoto {
+  id          String          @id @default(uuid()) @db.Uuid
+  handymanId  String          @db.Uuid
+  handyman    HandymanProfile @relation(fields: [handymanId], references: [profileId], onDelete: Cascade)
+  storagePath String
+  createdAt   DateTime        @default(now())
+
+  @@index([handymanId])
+}
+
+// A public job request. Exact coordinates stay on the server until a booking is accepted.
+model JobPost {
+  id                String        @id @default(uuid()) @db.Uuid
+  authorId          String        @db.Uuid
+  author            Profile       @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  categoryId        String
+  title             String
+  description       String?
+  cityId            String
+  municipalityId    String?
+  addressText       String
+  lat               Float
+  lng               Float
+  preferredStartsAt DateTime?
+  status            JobPostStatus @default(open)
+  expiresAt         DateTime
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  photos   JobPostPhoto[]
+  bookings Booking[]
+
+  @@index([status, cityId, categoryId])
+  @@index([authorId])
+}
+
+model JobPostPhoto {
+  id          String   @id @default(uuid()) @db.Uuid
+  jobPostId   String   @db.Uuid
+  jobPost     JobPost  @relation(fields: [jobPostId], references: [id], onDelete: Cascade)
+  storagePath String
+  createdAt   DateTime @default(now())
+
+  @@index([jobPostId])
+}
+
+// startsAt is stored in UTC. Macedonian local time is applied in the app and in the database rules.
+model Booking {
+  id             String          @id @default(uuid()) @db.Uuid
+  customerId     String          @db.Uuid
+  customer       Profile         @relation("BookingCustomer", fields: [customerId], references: [id], onDelete: Restrict)
+  handymanId     String          @db.Uuid
+  handyman       HandymanProfile @relation(fields: [handymanId], references: [profileId], onDelete: Restrict)
+  jobPostId      String?         @db.Uuid
+  jobPost        JobPost?        @relation(fields: [jobPostId], references: [id], onDelete: SetNull)
+  categoryId     String
+  description    String
+  cityId         String
+  municipalityId String?
+  addressText    String
+  lat            Float
+  lng            Float
+  startsAt       DateTime
+  status         BookingStatus   @default(pending)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  review Review?
+
+  @@index([customerId, startsAt])
+  @@index([handymanId, startsAt, status])
+}
+
+// One conversation per pair of people. userAId is always the smaller id (enforced below).
+model Conversation {
+  id            String   @id @default(uuid()) @db.Uuid
+  userAId       String   @db.Uuid
+  userA         Profile  @relation("ConversationUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userBId       String   @db.Uuid
+  userB         Profile  @relation("ConversationUserB", fields: [userBId], references: [id], onDelete: Cascade)
+  lastMessageAt DateTime @default(now())
+  createdAt     DateTime @default(now())
+
+  messages Message[]
+
+  @@unique([userAId, userBId])
+  @@index([userAId, lastMessageAt])
+  @@index([userBId, lastMessageAt])
+}
+
+model Message {
+  id               String       @id @default(uuid()) @db.Uuid
+  conversationId   String       @db.Uuid
+  conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId         String       @db.Uuid
+  sender           Profile      @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  content          String?
+  imageStoragePath String?
+  createdAt        DateTime     @default(now())
+  readAt           DateTime?
+
+  reports Report[]
+
+  @@index([conversationId, createdAt])
+}
+
+model Review {
+  id         String          @id @default(uuid()) @db.Uuid
+  bookingId  String          @unique @db.Uuid
+  booking    Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  authorId   String          @db.Uuid
+  author     Profile         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  handymanId String          @db.Uuid
+  handyman   HandymanProfile @relation(fields: [handymanId], references: [profileId], onDelete: Cascade)
+  rating     Int
+  comment    String?
+  createdAt  DateTime        @default(now())
+
+  @@index([handymanId, createdAt])
+}
+
+model Block {
+  id        String   @id @default(uuid()) @db.Uuid
+  blockerId String   @db.Uuid
+  blocker   Profile  @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String   @db.Uuid
+  blocked   Profile  @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+}
+
+model Report {
+  id             String       @id @default(uuid()) @db.Uuid
+  reporterId     String       @db.Uuid
+  reporter       Profile      @relation("Reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUserId String       @db.Uuid
+  reportedUser   Profile      @relation("Reported", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  messageId      String?      @db.Uuid
+  message        Message?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  reason         String
+  status         ReportStatus @default(open)
+  createdAt      DateTime     @default(now())
+
+  @@index([status, createdAt])
+}

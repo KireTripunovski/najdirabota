@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { createProfile, getProfile, isSignupRole } from "@/lib/profile";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
@@ -12,14 +13,26 @@ export async function GET(request: Request) {
 
     if (!error) {
       const { data } = await supabase.auth.getUser();
-      const hasRole = Boolean(data.user?.user_metadata?.role);
+      const user = data.user;
 
-      // Only set the role the first time, so logging in later cannot change it.
-      if (!hasRole && (role === "customer" || role === "handyman")) {
-        await supabase.auth.updateUser({ data: { role } });
+      if (user) {
+        try {
+          const existing = await getProfile(user.id);
+
+          if (!existing) {
+            // Only "customer" and "handyman" are accepted. Admin can never come from a URL.
+            if (isSignupRole(role)) {
+              await createProfile(user, role);
+            } else {
+              return NextResponse.redirect(`${origin}/onboarding`);
+            }
+          }
+
+          return NextResponse.redirect(`${origin}/`);
+        } catch (e) {
+          console.error(e);
+        }
       }
-
-      return NextResponse.redirect(`${origin}/account`);
     }
   }
 
